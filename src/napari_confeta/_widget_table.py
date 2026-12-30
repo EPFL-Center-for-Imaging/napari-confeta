@@ -22,7 +22,7 @@ from qtpy.QtWidgets import (
 from napari_confeta._context import SelectionContext
 from napari_confeta._events import default_table_click_event
 from napari_confeta._featurizer import FeaturizerWidget
-from napari_confeta._utils import layer_status_text, sanitize_layer_features
+from napari_confeta._utils import displayed_features, layer_status_text
 
 
 class TableUIStore:
@@ -50,7 +50,7 @@ class TableUIStore:
         """Layer features sorted as displayed in the table (all columns kept)."""
         props = self.ensure_registered(layer)
 
-        features_df = sanitize_layer_features(layer)
+        features_df = displayed_features(layer)
 
         sort_by = props["sort_by"]
         ascending = props["ascending"]
@@ -194,7 +194,7 @@ class ConfigurableFeaturesTableWidget(QWidget):
                 )
                 if not filename:  # The dialog was cancelled
                     return
-                df.to_csv(filename)
+                df.to_csv(filename, index=False)
                 show_info(f"Saved: {filename}")
 
     ### Callbacks that lead to updating the table UI (layer selection change, features change, selected label change) ###
@@ -270,7 +270,7 @@ class ConfigurableFeaturesTableWidget(QWidget):
     def _update_visible_props_layout(self, layer: napari.layers.Layer):
         self._clear_visible_props_layout()
 
-        df_features = sanitize_layer_features(layer)
+        df_features = displayed_features(layer)
 
         # Populate the props layout
         if len(df_features.columns) > 0:
@@ -316,6 +316,7 @@ class ConfigurableFeaturesTableWidget(QWidget):
         if isinstance(layer, napari.layers.Labels):
             if "label" in df_filtered.columns:
                 selected_label = layer.selected_label
+                self.table.clearSelection()  # The label may not be in the table
                 # Select the table row if specified
                 if selected_label is not None:
                     for k, val in enumerate(df_filtered["label"].values):

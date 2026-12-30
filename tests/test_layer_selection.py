@@ -63,7 +63,7 @@ def test_table_shows_a_message_without_a_labels_layer(viewer, labels_layer, sele
     viewer.layers.selection.active = labels_layer
     assert "cells" in widget.status_label.text()
     assert not widget.table.isHidden()
-    assert widget.table.rowCount() == 4
+    assert widget.table.rowCount() == 3
     assert all(control.isEnabled() for control in controls)
 
 

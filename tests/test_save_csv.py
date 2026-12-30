@@ -38,4 +38,4 @@ def test_save_csv_writes_displayed_features(widget, monkeypatch, tmp_path):
     path = tmp_path / "features.csv"
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(path), "*.csv"))
     widget._save_csv(None)
-    assert sorted(pd.read_csv(path)["label"]) == [0, 1]
+    assert sorted(pd.read_csv(path)["label"]) == [1]

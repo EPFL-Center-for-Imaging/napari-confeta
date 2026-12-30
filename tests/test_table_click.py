@@ -28,7 +28,7 @@ def test_click_selects_displayed_label_when_sorted(viewer, ascending):
         widget.table.horizontalHeader().sectionClicked.emit(0)
 
     displayed = [widget.table.item(i, 0).text() for i in range(widget.table.rowCount())]
-    assert displayed == (["0", "1", "2", "3"] if ascending else ["3", "2", "1", "0"])
+    assert displayed == (["1", "2", "3"] if ascending else ["3", "2", "1"])
     for row, text in enumerate(displayed):
         widget.table.setCurrentCell(row, 0)
         widget._table_clicked()

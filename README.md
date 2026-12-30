@@ -22,6 +22,10 @@ The table displays features from the **currently selected layer** in the layers 
 
 By default, the table displays a `label` column for the selected `Labels` layer, along with any pre-existing features that can be matched with the `label` column (they should be in Pandas DataFrame format). If there is no `label` column, one is added based on the `index` column if present, or on the row position otherwise.
 
+The features have one row per object in the image, without the background. Each label is also written to an `index` column in `layer.features`, which Napari uses to show the features of an object on hover. This column is not displayed in the table or saved to CSV.
+
+When a label is erased, its features are removed from the table. If the same label number is painted again or the erasing is undone, its previous features are restored the next time the table updates.
+
 You can customize the behaviour of the plugin to **update features automatically** when a new Labels layer is selected, or when its data changes, based on a featurizer function that you provide. Featurizer functions will receive as input the labels layer data as a Numpy array, and should return a Pandas DataFrame with at least a `label` column, along with any other feature columns.
 
 For example, the following code extends the behaviour of the table to display the `area` (or volume) of objects:
@@ -44,7 +48,7 @@ if __name__ == "__main__":
     napari.run()
 ```
 
-If more than one featurizer function is provided, these functions will be run one by one and the results will be merged into a single features DataFrame.
+If more than one featurizer function is provided, these functions will be run one by one and the results will be merged into a single features DataFrame. A function may return rows for only some of the labels: the others get empty values in its columns.
 
 ## Controlling what clicking on a table row does
 

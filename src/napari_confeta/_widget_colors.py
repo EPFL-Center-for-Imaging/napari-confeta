@@ -10,9 +10,9 @@ from qtpy.QtWidgets import QComboBox, QGridLayout, QLabel, QWidget
 from napari_confeta._featurizer import FeaturizerWidget
 from napari_confeta._utils import (
     color_labels_layer_by_values,
+    displayed_features,
     layer_status_text,
     numeric_columns,
-    sanitize_layer_features,
 )
 
 # Selected colormaps from Matplotlib (https://matplotlib.org/stable/users/explain/colors/colormaps.html)
@@ -81,7 +81,7 @@ class ColorUIStore:
         return layer.colormap is self.ensure_registered(layer)["applied_colormap"]
 
     def get_color_by_col_idx(self, layer: napari.layers.Layer) -> Optional[int]:
-        features_df = sanitize_layer_features(layer)
+        features_df = displayed_features(layer)
         color_by = self.get_color_by(layer)
         cols = numeric_columns(features_df)
         if color_by in cols:
@@ -90,7 +90,7 @@ class ColorUIStore:
                     return col_idx
 
     def get_alpha_by_col_idx(self, layer: napari.layers.Layer) -> Optional[int]:
-        features_df = sanitize_layer_features(layer)
+        features_df = displayed_features(layer)
         alpha_by = self.get_alpha_by(layer)
         cols = numeric_columns(features_df)
         if alpha_by in cols:
@@ -241,7 +241,7 @@ class FeaturesColorWidget(QWidget):
         self.color_by_cb.clear()
         self.color_by_cb.addItems([""])
 
-        df_features = sanitize_layer_features(layer)
+        df_features = displayed_features(layer)
 
         self.color_by_cb.addItems(numeric_columns(df_features))
 
@@ -257,7 +257,7 @@ class FeaturesColorWidget(QWidget):
         self.alpha_by_cb.clear()
         self.alpha_by_cb.addItems([""])
 
-        df_features = sanitize_layer_features(layer)
+        df_features = displayed_features(layer)
 
         self.alpha_by_cb.addItems(numeric_columns(df_features))
 

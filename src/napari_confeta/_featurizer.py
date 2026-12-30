@@ -28,7 +28,9 @@ def fast_uniques(mask_tyx: np.ndarray) -> np.ndarray:
 
 
 def default_featurizer(labels: np.ndarray) -> pd.DataFrame:
-    return pd.DataFrame({"label": fast_uniques(labels)})
+    """One row per object in the image (the background is not an object)."""
+    present_labels = fast_uniques(labels)
+    return pd.DataFrame({"label": present_labels[present_labels != 0]})
 
 
 def ensure_label_column(features_df: pd.DataFrame) -> pd.DataFrame:
@@ -58,6 +60,9 @@ class Featurizer:
         if isinstance(featurizer_functs, List):
             self.featurizer_functs.extend(featurizer_functs)
 
+        # Features of labels erased from each layer, restored if the labels come back
+        self.erased_features: dict[napari.layers.Layer, pd.DataFrame] = {}
+
     def recompute_features(
         self, labels_layer: napari.layers.Layer
     ) -> Optional[pd.DataFrame]:
@@ -82,7 +87,10 @@ class Featurizer:
 
         # Merge existing features into it (the labels currently present in the data define the rows)
         if "label" in features_df.columns:
-            merged_df = self._merge_incoming_df(merged_df, features_df)
+            features_df = self._restore_erased_features(
+                labels_layer, features_df, present_labels=merged_df["label"]
+            )
+            merged_df = self._merge_incoming_df(features_df, merged_df)
 
         # Compute extra feature dataframes and merge them into the layer features
         for featurizer_func in self.featurizer_functs:
@@ -96,39 +104,67 @@ class Featurizer:
 
             merged_df = self._merge_incoming_df(df_incoming, merged_df)
 
+        # Napari uses the `index` column to find the features of a label on hover
+        merged_df["index"] = merged_df["label"]
+
         # Update the layer features
         labels_layer.features = merged_df
+
+    def _restore_erased_features(
+        self,
+        labels_layer: napari.layers.Layer,
+        features_df: pd.DataFrame,
+        present_labels: pd.Series,
+    ) -> pd.DataFrame:
+        """Remember the features of labels that were erased, and return the features completed with those of labels that came back."""
+        # Rows without any value have nothing to remember
+        value_cols = features_df.columns.difference(["label", "index"], sort=False)
+        has_values = features_df[value_cols].notna().any(axis=1)
+        is_present = features_df["label"].isin(present_labels)
+        erased_df = features_df[~is_present & has_values]
+
+        remembered_df = self.erased_features.get(labels_layer)
+        if remembered_df is not None:
+            came_back = remembered_df["label"].isin(present_labels)
+            returning_df = remembered_df[came_back]
+            is_outdated = remembered_df["label"].isin(erased_df["label"])
+            erased_df = pd.concat([remembered_df[~came_back & ~is_outdated], erased_df])
+
+            if len(returning_df) > 0:
+                # Only fill in missing values, in columns that still exist
+                returning_df = returning_df[
+                    returning_df.columns.intersection(features_df.columns, sort=False)
+                ]
+                is_returning = features_df["label"].isin(returning_df["label"])
+                filled_df = (
+                    pd.concat([features_df[is_returning], returning_df])
+                    .groupby("label", as_index=False)
+                    .first()
+                )
+                features_df = pd.concat([features_df[~is_returning], filled_df])
+
+        self.erased_features[labels_layer] = erased_df
+
+        return features_df
+
+    def forget_layer(self, labels_layer: napari.layers.Layer) -> None:
+        """Release the features remembered for a layer."""
+        self.erased_features.pop(labels_layer, None)
 
     def _merge_incoming_df(
         self, df_incoming: pd.DataFrame, df_existing: pd.DataFrame
     ) -> pd.DataFrame:
-        # Shared columns that are not "label"
+        """Add the incoming columns to the existing rows, matched by label. Shared columns are replaced by the incoming ones."""
+        # The `index` column is set at the end, from the labels
+        df_incoming = df_incoming.drop(columns="index", errors="ignore")
+
         shared_cols = df_incoming.columns.intersection(df_existing.columns).difference(
             ["label"]
         )
 
-        # Left merge to keep only label rows present in the incoming features
-        df_merged = df_incoming.merge(
-            df_existing, on="label", how="left", suffixes=("_incoming", "_existing")
+        return df_existing.drop(columns=shared_cols).merge(
+            df_incoming, on="label", how="left"
         )
-
-        # Overwrite existing values with incoming values
-        for col in shared_cols:
-            df_merged[col] = df_merged[f"{col}_incoming"]
-
-        # Drop all suffixed columns
-        cols_to_drop = [f"{col}_incoming" for col in shared_cols] + [
-            f"{col}_existing" for col in shared_cols
-        ]
-        df_merged = df_merged.drop(columns=cols_to_drop)
-
-        # For Napari to display the correct label on hover, we need to sort rows by 'label' and add missing labels, including the background
-        lab_max = df_merged.label.max() if len(df_merged) > 0 else 0
-        df_sth = pd.DataFrame({"label": np.arange(lab_max + 1)})
-        df_merged = pd.merge(df_sth, df_merged, how="outer", on="label")
-        df_merged.sort_values(by="label", inplace=True)
-
-        return df_merged
 
 
 class FeaturizerWidget:
@@ -151,6 +187,9 @@ class FeaturizerWidget:
         self.viewer.layers.selection.events.changed.connect(self._selection_changed)
         self.viewer.layers.events.inserted.connect(
             lambda e: self._selection_changed(None)
+        )
+        self.viewer.layers.events.removed.connect(
+            lambda e: self.featurizer_functs.forget_layer(e.value)
         )
         self._selection_changed(None)
 

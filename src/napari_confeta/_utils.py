@@ -27,6 +27,14 @@ def sanitize_layer_features(layer: napari.layers.Layer) -> pd.DataFrame:
             return pd.DataFrame()
 
 
+def displayed_features(layer: napari.layers.Layer) -> pd.DataFrame:
+    """Layer features without the `index` column, which repeats the `label` column for Napari."""
+    features_df = sanitize_layer_features(layer)
+    if "label" in features_df.columns:
+        return features_df.drop(columns="index", errors="ignore")
+    return features_df
+
+
 def layer_status_text(layer: Optional[napari.layers.Layer]) -> str:
     """Name of the displayed Labels layer, or what to do if there is none (`layer` is None if several layers are selected)."""
     if isinstance(layer, napari.layers.Labels):

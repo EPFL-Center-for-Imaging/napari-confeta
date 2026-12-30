@@ -23,7 +23,7 @@ def test_default_featurizer_tracks_label_changes(viewer):
     layer = viewer.add_labels(lab)
     featurizer = Featurizer()
     featurizer.recompute_features(layer)
-    assert layer.features["label"].tolist() == [0, 1, 2]
+    assert layer.features["label"].tolist() == [1, 2]
 
     # A newly painted label appears in the features
     layer.data[5, 5] = 7
@@ -35,7 +35,7 @@ def test_default_featurizer_tracks_label_changes(viewer):
     layer.data[2, 2] = 0
     featurizer.recompute_features(layer)
     feats = layer.features.set_index("label")
-    assert np.isnan(feats.loc[2, "area"])
+    assert 2 not in feats.index
     assert feats.loc[1, "area"] == 1.0
 
 
@@ -48,7 +48,7 @@ def test_empty_labels_with_custom_featurizer(viewer):
 
     layer = viewer.add_labels(np.zeros((10, 10), int))
     Featurizer([area]).recompute_features(layer)
-    assert layer.features["label"].tolist() == [0]
+    assert layer.features["label"].tolist() == []
 
 
 @pytest.mark.parametrize("widget_name", ["ConfigurableFeaturesTableWidget", "FeaturesColorWidget"])
@@ -66,9 +66,9 @@ def test_features_without_label_column_are_kept(viewer, widget_name):
     layer = viewer.add_labels(lab, features=features)
     getattr(napari_confeta, widget_name)(viewer)
 
-    assert layer.features["label"].tolist() == [0, 1, 2, 3]
-    assert layer.features["area"].tolist() == [0, 4, 9, 25]
-    assert layer.features["cls"].tolist() == list("zabc")
+    assert layer.features["label"].tolist() == [1, 2, 3]
+    assert layer.features["area"].tolist() == [4, 9, 25]
+    assert layer.features["cls"].tolist() == list("abc")
 
 
 def test_features_with_index_column_are_matched_by_index(viewer):

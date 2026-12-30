@@ -55,7 +55,7 @@ def arrow(widget):
 
 def test_table_opens_sorted_by_label(viewer, layers):
     widget = ConfigurableFeaturesTableWidget(viewer)
-    assert displayed_labels(widget) == [0, 1, 2, 3]
+    assert displayed_labels(widget) == [1, 2, 3]
     assert arrow(widget) == ("label", ASCENDING)
 
 
@@ -63,11 +63,11 @@ def test_clicking_a_header_sorts_then_reverses(viewer, layers):
     widget = ConfigurableFeaturesTableWidget(viewer)
 
     click_header(widget, "area")
-    assert displayed_labels(widget) == [0, 3, 1, 2]
+    assert displayed_labels(widget) == [3, 1, 2]
     assert arrow(widget) == ("area", ASCENDING)
 
     click_header(widget, "area")
-    assert displayed_labels(widget) == [2, 1, 3, 0]
+    assert displayed_labels(widget) == [2, 1, 3]
     assert arrow(widget) == ("area", DESCENDING)
 
     # Another column starts in ascending order again
@@ -87,7 +87,7 @@ def test_sort_order_is_remembered_per_layer(viewer, layers):
 
     viewer.layers.selection.active = layer_a
     assert arrow(widget) == ("area", DESCENDING)
-    assert displayed_labels(widget) == [2, 1, 3, 0]
+    assert displayed_labels(widget) == [2, 1, 3]
 
 
 def test_no_arrow_when_the_sorted_column_is_hidden(viewer, layers):
@@ -96,4 +96,4 @@ def test_no_arrow_when_the_sorted_column_is_hidden(viewer, layers):
     widget.props_ui_store.get_prop_ui(widget.selected_layer, "area").setChecked(False)
 
     assert arrow(widget) is None
-    assert displayed_labels(widget) == [0, 3, 1, 2]
+    assert displayed_labels(widget) == [3, 1, 2]
