@@ -94,7 +94,7 @@ def color_labels_layer_by_values(
         n_plot_vals = len(unique_plot_vals)
         reps = int(np.floor(n_plot_vals / n_hue))
         extra = n_plot_vals % n_hue
-        hue = np.concat((np.tile(np.arange(n_hue) / n_hue, reps), np.arange(extra) / n_hue))
+        hue = np.concatenate((np.tile(np.arange(n_hue) / n_hue, reps), np.arange(extra) / n_hue))
         hue_map = {val: h for val, h in zip(unique_plot_vals, hue)}
         hues = [hue_map[h] for h in plot_vals]
         saturation = np.ones(len(plot_vals))

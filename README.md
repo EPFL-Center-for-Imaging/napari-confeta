@@ -20,7 +20,7 @@ The table displays features from the **currently selected layer** in the layers 
 
 ## Connecting featurizer functions
 
-By default, the table displays a `label` column for the selected `Labels` layer, along with any pre-existing features that can be matched with the `label` column (they should be in Pandas DataFrame format with at least a 'label' column).
+By default, the table displays a `label` column for the selected `Labels` layer, along with any pre-existing features that can be matched with the `label` column (they should be in Pandas DataFrame format). If there is no `label` column, one is added based on the `index` column if present, or on the row position otherwise.
 
 You can customize the behaviour of the plugin to **update features automatically** when a new Labels layer is selected, or when its data changes, based on a featurizer function that you provide. Featurizer functions will receive as input the labels layer data as a Numpy array, and should return a Pandas DataFrame with at least a `label` column, along with any other feature columns.
 
@@ -28,6 +28,7 @@ For example, the following code extends the behaviour of the table to display th
 
 ```python
 import napari
+import numpy as np
 import pandas as pd
 from skimage.measure import regionprops_table
 from napari_confeta import ConfigurableFeaturesTableWidget

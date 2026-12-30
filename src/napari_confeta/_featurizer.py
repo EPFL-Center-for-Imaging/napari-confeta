@@ -31,6 +31,24 @@ def default_featurizer(labels: np.ndarray) -> pd.DataFrame:
     return pd.DataFrame({"label": fast_uniques(labels)})
 
 
+def ensure_label_column(features_df: pd.DataFrame) -> pd.DataFrame:
+    """Return the features with a `label` column, added if missing.
+
+    Rows are matched to labels as Napari does: by the `index` column if there is one, otherwise by row position.
+    """
+    if "label" in features_df.columns or len(features_df.columns) == 0:
+        return features_df
+
+    if "index" in features_df.columns and pd.api.types.is_numeric_dtype(
+        features_df["index"]
+    ):
+        labels = features_df["index"].to_numpy()
+    else:
+        labels = np.arange(len(features_df))
+
+    return features_df.assign(label=labels)
+
+
 class Featurizer:
     def __init__(
         self,
@@ -57,7 +75,7 @@ class Featurizer:
             return
 
         # Sanitize labels layer features
-        features_df = sanitize_layer_features(labels_layer)
+        features_df = ensure_label_column(sanitize_layer_features(labels_layer))
 
         # Compute the "default featurizer"
         merged_df = default_featurizer(labels)

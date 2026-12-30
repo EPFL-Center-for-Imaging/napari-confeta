@@ -215,6 +215,8 @@ class ConfigurableFeaturesTableWidget(QWidget):
                 filename, _ = QFileDialog.getSaveFileName(
                     self, "Save as CSV", ".", "*.csv"
                 )
+                if not filename:  # The dialog was cancelled
+                    return
                 df.to_csv(filename)
                 show_info(f"Saved: {filename}")
 
