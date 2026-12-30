@@ -49,6 +49,20 @@ def numeric_columns(features_df: pd.DataFrame) -> list[str]:
     )
 
 
+def drop_uncolored_rows(
+    features_df: pd.DataFrame, color_by: str | None, alpha_by: str | None
+) -> pd.DataFrame:
+    """Drop the rows with missing values (only considering the columns that are used for coloring)."""
+    used_cols = [c for c in ("label", color_by, alpha_by) if c and c in features_df.columns]
+    return features_df.dropna(axis=0, subset=used_cols)
+
+
+def format_value(value: float) -> str:
+    """Short text for a number."""
+    is_large = 1000 <= abs(value) < 1e7
+    return f"{value:.0f}" if is_large else f"{value:.4g}"
+
+
 def color_labels_layer_by_values(
     layer: napari.layers.Labels,
     features_df: pd.DataFrame,
@@ -64,9 +78,7 @@ def color_labels_layer_by_values(
     if (colormap is None) or (colormap == ""):
         return
     
-    # Drop the NaNs (only considering the columns that are actually used)
-    used_cols = [c for c in ("label", color_by, alpha_by) if c and c in features_df.columns]
-    features_df_filtered = features_df.dropna(axis=0, subset=used_cols)
+    features_df_filtered = drop_uncolored_rows(features_df, color_by, alpha_by)
     if len(features_df_filtered) == 0:
         return
 

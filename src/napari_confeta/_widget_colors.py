@@ -1,16 +1,20 @@
 from typing import Callable, Dict, List, Optional
 
+import matplotlib.pyplot as plt
 import napari
 import napari.layers
 import numpy as np
 import pandas as pd
 from qtpy.QtCore import Qt
-from qtpy.QtWidgets import QComboBox, QGridLayout, QLabel, QWidget
+from qtpy.QtGui import QImage, QPixmap
+from qtpy.QtWidgets import QComboBox, QGridLayout, QHBoxLayout, QLabel, QWidget
 
 from napari_confeta._featurizer import FeaturizerWidget
 from napari_confeta._utils import (
     color_labels_layer_by_values,
     displayed_features,
+    drop_uncolored_rows,
+    format_value,
     layer_status_text,
     numeric_columns,
 )
@@ -105,6 +109,45 @@ class ColorUIStore:
                 return col_idx
 
 
+class ColorBar(QWidget):
+    BAR_HEIGHT = 12
+
+    def __init__(self) -> None:
+        """Horizontal color bar, with the lowest and highest values on its sides."""
+        super().__init__()
+        self.low_label = QLabel()
+        self.high_label = QLabel()
+
+        self.bar = QLabel()
+        self.bar.setFixedHeight(self.BAR_HEIGHT)
+        self.bar.setMinimumWidth(40)
+        self.bar.setScaledContents(True)
+
+        self.setLayout(QHBoxLayout())
+        self.layout().setContentsMargins(0, 0, 0, 0)
+        self.layout().addWidget(self.low_label)
+        self.layout().addWidget(self.bar, 1)  # type: ignore
+        self.layout().addWidget(self.high_label)
+
+    def set_range(self, colormap: str, low: float, high: float) -> None:
+        self.low_label.setText(format_value(low))
+        self.high_label.setText(format_value(high))
+
+        # If all values are equal, they have the last color of the colormap
+        positions = np.linspace(0 if low < high else 1, 1, 256)
+        rgba = plt.get_cmap(colormap)(positions, bytes=True)
+        # As many rows as in the widget, because Qt does not draw an image that is too thin
+        rgba = np.tile(rgba, (self.BAR_HEIGHT, 1, 1))
+        image = QImage(
+            rgba.tobytes(),
+            256,
+            self.BAR_HEIGHT,
+            4 * 256,
+            QImage.Format.Format_RGBA8888,
+        )
+        self.bar.setPixmap(QPixmap.fromImage(image))
+
+
 class FeaturesColorWidget(QWidget):
     def __init__(
         self,
@@ -162,6 +205,10 @@ class FeaturesColorWidget(QWidget):
         self.layout().addWidget(self.alpha_by_cb, 3, 1)  # type: ignore
         self.alpha_by_cb.currentTextChanged.connect(self._alpha_changed)
 
+        # Value range of the colors
+        self.color_bar = ColorBar()
+        self.layout().addWidget(self.color_bar, 4, 0, 1, 2)  # type: ignore
+
         # Layer events
         self.viewer.layers.selection.events.changed.connect(
             self._layer_selection_changed
@@ -182,10 +229,12 @@ class FeaturesColorWidget(QWidget):
         if isinstance(self.selected_layer, napari.layers.Labels):
             self.selected_layer.events.features.disconnect(self._features_changed)
             self.selected_layer.events.name.disconnect(self._name_changed)
+            self.selected_layer.events.colormap.disconnect(self._layer_colormap_changed)
 
         if isinstance(layer, napari.layers.Labels):
             layer.events.features.connect(self._features_changed)
             layer.events.name.connect(self._name_changed)
+            layer.events.colormap.connect(self._layer_colormap_changed)
 
         self.selected_layer = layer
 
@@ -193,6 +242,9 @@ class FeaturesColorWidget(QWidget):
 
     def _name_changed(self, event):
         self.status_label.setText(layer_status_text(self.selected_layer))
+
+    def _layer_colormap_changed(self, event):
+        self._update_color_bar(self.selected_layer)
 
     def _features_changed(self, event):
         layer = event.sources[0]
@@ -213,6 +265,8 @@ class FeaturesColorWidget(QWidget):
         self.status_label.setText(layer_status_text(layer))
         for dropdown in dropdowns:
             dropdown.setEnabled(is_labels)
+
+        self._update_color_bar(layer)
 
         if not is_labels:
             return
@@ -272,6 +326,31 @@ class FeaturesColorWidget(QWidget):
         if colormap_idx is not None:
             self.colormap_cb.setCurrentIndex(colormap_idx)
 
+    def _update_color_bar(self, layer: napari.layers.Layer | None) -> None:
+        """Show the range of the selected feature, if the layer is colored by it."""
+        self.color_bar.setVisible(False)
+
+        if not isinstance(layer, napari.layers.Labels):
+            return
+
+        props = self.props_ui_store.ensure_registered(layer)
+        features_df = displayed_features(layer)
+        if (
+            not self.props_ui_store.owns_colormap(layer)
+            or props["colormap"] == "random"  # The colors have no order
+            or props["color_by"] not in numeric_columns(features_df)
+        ):
+            return
+
+        values = drop_uncolored_rows(features_df, props["color_by"], props["alpha_by"])[
+            props["color_by"]
+        ]
+        if len(values) == 0:
+            return
+
+        self.color_bar.set_range(props["colormap"], values.min(), values.max())
+        self.color_bar.setVisible(True)
+
     ### Callbacks that trigger a color change in the Labels layer ###
 
     def _color_changed(self):
@@ -319,9 +398,9 @@ class FeaturesColorWidget(QWidget):
             alpha_by=props["alpha_by"],
             colormap=props["colormap"],
         )
-        if layer.colormap is colormap_before:
-            return  # There was nothing to color
+        if layer.colormap is not colormap_before:  # Otherwise, there was nothing to color
+            if not owns_colormap:
+                props["previous_colormap"] = colormap_before
+            props["applied_colormap"] = layer.colormap
 
-        if not owns_colormap:
-            props["previous_colormap"] = colormap_before
-        props["applied_colormap"] = layer.colormap
+        self._update_color_bar(layer)

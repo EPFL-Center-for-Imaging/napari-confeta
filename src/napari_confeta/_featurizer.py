@@ -1,3 +1,4 @@
+import zlib
 from typing import Callable, List, Optional
 
 import napari.layers
@@ -25,6 +26,11 @@ def _fast_counts(mask: np.ndarray):
 def fast_uniques(mask_tyx: np.ndarray) -> np.ndarray:
     counts, val_set = _fast_counts(mask_tyx)
     return val_set[counts]
+
+
+def labels_checksum(labels: np.ndarray) -> tuple:
+    """Changes when the labels change. Napari emits no event for some edits (undo, changes in place)."""
+    return labels.shape, labels.dtype, zlib.crc32(np.ascontiguousarray(labels))
 
 
 def default_featurizer(labels: np.ndarray) -> pd.DataFrame:
@@ -63,6 +69,29 @@ class Featurizer:
         # Features of labels erased from each layer, restored if the labels come back
         self.erased_features: dict[napari.layers.Layer, pd.DataFrame] = {}
 
+        # Checksum of the labels and computed columns of each layer, at the last computation
+        self.computed: dict[napari.layers.Layer, tuple[tuple, pd.DataFrame]] = {}
+
+    def update_features(self, labels_layer: napari.layers.Layer) -> None:
+        """Recompute the layer features, unless they are up to date."""
+        if not self._is_up_to_date(labels_layer):
+            self.recompute_features(labels_layer)
+
+    def _is_up_to_date(self, labels_layer: napari.layers.Layer) -> bool:
+        if labels_layer not in self.computed:
+            return False
+
+        checksum, computed_df = self.computed[labels_layer]
+        features_df = sanitize_layer_features(labels_layer)
+
+        # Other columns may have been added or edited, for example by the user or another widget
+        return (
+            computed_df.columns.isin(features_df.columns).all()
+            and features_df[computed_df.columns].equals(computed_df)
+            and isinstance(labels_layer.data, np.ndarray)
+            and labels_checksum(labels_layer.data) == checksum
+        )
+
     def recompute_features(
         self, labels_layer: napari.layers.Layer
     ) -> Optional[pd.DataFrame]:
@@ -82,6 +111,8 @@ class Featurizer:
         # Sanitize labels layer features
         features_df = ensure_label_column(sanitize_layer_features(labels_layer))
 
+        checksum = labels_checksum(labels)
+
         # Compute the "default featurizer"
         merged_df = default_featurizer(labels)
 
@@ -93,6 +124,7 @@ class Featurizer:
             merged_df = self._merge_incoming_df(features_df, merged_df)
 
         # Compute extra feature dataframes and merge them into the layer features
+        computed_cols = pd.Index(["label", "index"])
         for featurizer_func in self.featurizer_functs:
             df_incoming = featurizer_func(labels)
 
@@ -103,12 +135,18 @@ class Featurizer:
                 continue
 
             merged_df = self._merge_incoming_df(df_incoming, merged_df)
+            computed_cols = computed_cols.union(df_incoming.columns, sort=False)
 
         # Napari uses the `index` column to find the features of a label on hover
         merged_df["index"] = merged_df["label"]
 
         # Update the layer features
         labels_layer.features = merged_df
+
+        self.computed[labels_layer] = (
+            checksum,
+            labels_layer.features[computed_cols].copy(),
+        )
 
     def _restore_erased_features(
         self,
@@ -150,6 +188,7 @@ class Featurizer:
     def forget_layer(self, labels_layer: napari.layers.Layer) -> None:
         """Release the features remembered for a layer."""
         self.erased_features.pop(labels_layer, None)
+        self.computed.pop(labels_layer, None)
 
     def _merge_incoming_df(
         self, df_incoming: pd.DataFrame, df_existing: pd.DataFrame
@@ -179,9 +218,6 @@ class FeaturizerWidget:
 
         # Keep track of the selected layer
         self.selected_layer = None
-
-        # Keep track of layers selected at least once to avoid recomputing their features on layer change
-        self.seen_layers = []
 
         # Layer events
         self.viewer.layers.selection.events.changed.connect(self._selection_changed)
@@ -213,9 +249,8 @@ class FeaturizerWidget:
 
         self.selected_layer = layer
 
-        # Only compute features on selection change when the layer is seen for the first time
-        if layer not in self.seen_layers:
-            self.featurizer_functs.recompute_features(layer)
+        # Only compute features on selection change when the layer is new or was edited
+        self.featurizer_functs.update_features(layer)
 
     def _recompute(self, event):
         layer = event.sources[0]

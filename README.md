@@ -52,7 +52,7 @@ If more than one featurizer function is provided, these functions will be run on
 
 ## Controlling what clicking on a table row does
 
-By default, clicking on a table row selects the corresponding label in the `Labels` layer. This behaviour can be extended by adding callback functions to the *table_click_callbacks* parameter of the table widget. The callback functions receive a selection context object with references to the viewer, selected layer, selected table row, and the table itself.
+By default, clicking on a table row selects the corresponding label in the `Labels` layer. If the object is not visible, the viewer also moves to a slice that contains it and centers on it, without changing the zoom. This behaviour can be extended by adding callback functions to the *table_click_callbacks* parameter of the table widget. The callback functions receive a selection context object with references to the viewer, selected layer, selected table row, and the table itself.
 
 For example:
 
