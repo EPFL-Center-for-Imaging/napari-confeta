@@ -1,6 +1,6 @@
 # 🎊 Confeta: Configurable Features Table for Napari
 
-[demo.webm](https://github.com/user-attachments/assets/d44aa86c-7976-4240-91bd-ca194762d038)
+https://github.com/user-attachments/assets/1c0fbf02-fae2-4593-95ea-bb3d5a1223d0
 
 This plugin is similar to Napari's built-in [features table widget](https://napari.org/0.6.3/gallery/features_table_widget.html), but optimized for usage with **2D and 3D `Labels` layers**. It offers extra options to:
 
