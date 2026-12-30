@@ -8,6 +8,9 @@ from skimage.color import hsv2rgb
 from napari.utils import DirectLabelColormap
 from napari.utils.notifications import show_warning
 
+# Opacity of the lowest value when a feature controls the opacity (keeps all objects visible)
+MIN_OPACITY = 0.15
+
 
 def sanitize_layer_features(layer: napari.layers.Layer) -> pd.DataFrame:
     """Converts existing layer features to a Pandas DataFrame (empty if features are non-existent, or incompatible with the plugin)."""
@@ -22,6 +25,13 @@ def sanitize_layer_features(layer: napari.layers.Layer) -> pd.DataFrame:
                 f"Layer `{layer.name}` contains features that aren't a pandas DataFrame (not displayable in the features table widget)."
             )
             return pd.DataFrame()
+
+
+def layer_status_text(layer: Optional[napari.layers.Layer]) -> str:
+    """Name of the displayed Labels layer, or what to do if there is none (`layer` is None if several layers are selected)."""
+    if isinstance(layer, napari.layers.Labels):
+        return f'Features of "{layer.name}"'
+    return "Select a Labels layer to see its features."
 
 
 def numeric_columns(features_df: pd.DataFrame) -> list[str]:
@@ -84,6 +94,7 @@ def color_labels_layer_by_values(
             val_range = max_vals - min_vals
             if val_range > 0:
                 relative_alpha_vals = (alpha_vals - min_vals) / val_range
+                relative_alpha_vals = MIN_OPACITY + (1 - MIN_OPACITY) * relative_alpha_vals
             else:
                 relative_alpha_vals = (alpha_vals - min_vals) + 1
     

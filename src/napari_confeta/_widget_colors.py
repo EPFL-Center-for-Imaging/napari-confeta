@@ -10,6 +10,7 @@ from qtpy.QtWidgets import QComboBox, QGridLayout, QLabel, QWidget
 from napari_confeta._featurizer import FeaturizerWidget
 from napari_confeta._utils import (
     color_labels_layer_by_values,
+    layer_status_text,
     numeric_columns,
     sanitize_layer_features,
 )
@@ -45,6 +46,8 @@ class ColorUIStore:
             "color_by": "",
             "alpha_by": "",
             "colormap": COLORMAPS[0],
+            "previous_colormap": None,  # Layer colormap before it was colored
+            "applied_colormap": None,  # Layer colormap set by this widget
         }
         self.state[layer] = default_props
         return default_props
@@ -72,6 +75,10 @@ class ColorUIStore:
     def set_colormap(self, layer: napari.layers.Layer, colormap: str):
         self.ensure_registered(layer)
         self.state[layer]["colormap"] = colormap
+
+    def owns_colormap(self, layer: napari.layers.Labels) -> bool:
+        """Whether the current colormap of the layer was set by this widget."""
+        return layer.colormap is self.ensure_registered(layer)["applied_colormap"]
 
     def get_color_by_col_idx(self, layer: napari.layers.Layer) -> Optional[int]:
         features_df = sanitize_layer_features(layer)
@@ -128,24 +135,31 @@ class FeaturesColorWidget(QWidget):
         self.setLayout(QGridLayout())
         self.layout().setAlignment(Qt.AlignmentFlag.AlignTop)
 
+        # Displayed layer, or message if there is none
+        self.status_label = QLabel()
+        self.status_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.status_label.setWordWrap(True)
+        self.layout().addWidget(self.status_label, 0, 0, 1, 2)  # type: ignore
+
         # `Color by` = Hue of the selected labels layer
-        self.layout().addWidget(QLabel("Color by", self), 0, 0)  # type: ignore
+        self.layout().addWidget(QLabel("Color by", self), 1, 0)  # type: ignore
         self.color_by_cb = QComboBox()
-        self.layout().addWidget(self.color_by_cb, 0, 1)  # type: ignore
+        self.color_by_cb.addItems([""])
+        self.layout().addWidget(self.color_by_cb, 1, 1)  # type: ignore
         self.color_by_cb.currentTextChanged.connect(self._color_changed)
 
         # Colormap selection
-        self.layout().addWidget(QLabel("Colormap", self), 1, 0)  # type: ignore
+        self.layout().addWidget(QLabel("Colormap", self), 2, 0)  # type: ignore
         self.colormap_cb = QComboBox()
         self.colormap_cb.addItems(COLORMAPS)
-        self.layout().addWidget(self.colormap_cb, 1, 1)  # type: ignore
+        self.layout().addWidget(self.colormap_cb, 2, 1)  # type: ignore
         self.colormap_cb.currentTextChanged.connect(self._colormap_changed)
 
-        # Alpha (transparency)
-        self.layout().addWidget(QLabel("Transparency", self), 2, 0)  # type: ignore
+        # Alpha (opacity)
+        self.layout().addWidget(QLabel("Opacity", self), 3, 0)  # type: ignore
         self.alpha_by_cb = QComboBox()
         self.alpha_by_cb.addItems([""])
-        self.layout().addWidget(self.alpha_by_cb, 2, 1)  # type: ignore
+        self.layout().addWidget(self.alpha_by_cb, 3, 1)  # type: ignore
         self.alpha_by_cb.currentTextChanged.connect(self._alpha_changed)
 
         # Layer events
@@ -167,13 +181,18 @@ class FeaturesColorWidget(QWidget):
 
         if isinstance(self.selected_layer, napari.layers.Labels):
             self.selected_layer.events.features.disconnect(self._features_changed)
+            self.selected_layer.events.name.disconnect(self._name_changed)
 
         if isinstance(layer, napari.layers.Labels):
             layer.events.features.connect(self._features_changed)
+            layer.events.name.connect(self._name_changed)
 
         self.selected_layer = layer
 
         self.update_ui(layer)
+
+    def _name_changed(self, event):
+        self.status_label.setText(layer_status_text(self.selected_layer))
 
     def _features_changed(self, event):
         layer = event.sources[0]
@@ -181,11 +200,26 @@ class FeaturesColorWidget(QWidget):
             return
         self.update_ui(layer)
 
+        # Update the colors, unless the user has set another colormap in the meantime
+        if self.props_ui_store.owns_colormap(layer):
+            self._update_layer_colors(layer)
+
     ### UPDATE UI => Fills values for all display parameter comboboxes, etc. + redraws the UI ###
 
     def update_ui(self, layer: Optional[napari.layers.Layer]) -> None:
-        if layer is None:
+        is_labels = isinstance(layer, napari.layers.Labels)
+        dropdowns = (self.color_by_cb, self.alpha_by_cb, self.colormap_cb)
+
+        self.status_label.setText(layer_status_text(layer))
+        for dropdown in dropdowns:
+            dropdown.setEnabled(is_labels)
+
+        if not is_labels:
             return
+
+        # Updating the dropdowns should not change the layer colors
+        for dropdown in dropdowns:
+            dropdown.blockSignals(True)
 
         # Update color dropdown
         self._update_color_cb(layer)
@@ -196,19 +230,26 @@ class FeaturesColorWidget(QWidget):
         # Update colormap dropdown
         self._update_colormap_cb(layer)
 
+        for dropdown in dropdowns:
+            dropdown.blockSignals(False)
+
     ### Events triggered by "update UI" ###
 
     def _update_color_cb(self, layer: napari.layers.Layer):
         col_idx = self.props_ui_store.get_color_by_col_idx(layer)
 
         self.color_by_cb.clear()
+        self.color_by_cb.addItems([""])
 
         df_features = sanitize_layer_features(layer)
 
         self.color_by_cb.addItems(numeric_columns(df_features))
 
         if col_idx is not None:
+            col_idx = col_idx + 1  # offset due to the extra "" item
             self.color_by_cb.setCurrentIndex(col_idx)
+        else:
+            self.props_ui_store.set_color_by(layer, "")
 
     def _update_alpha_cb(self, layer: napari.layers.Layer):
         col_idx = self.props_ui_store.get_alpha_by_col_idx(layer)
@@ -223,6 +264,8 @@ class FeaturesColorWidget(QWidget):
         if col_idx is not None:
             col_idx = col_idx + 1  # offset due to the extra "" item
             self.alpha_by_cb.setCurrentIndex(col_idx)
+        else:
+            self.props_ui_store.set_alpha_by(layer, "")
 
     def _update_colormap_cb(self, layer: napari.layers.Layer):
         colormap_idx = self.props_ui_store.get_colormap_col_idx(layer)
@@ -235,52 +278,50 @@ class FeaturesColorWidget(QWidget):
         if not isinstance(self.selected_layer, napari.layers.Labels):
             return
 
-        color_by = self.color_by_cb.currentText()
-        colormap = self.props_ui_store.get_colormap(self.selected_layer)
-        alpha_by = self.props_ui_store.get_alpha_by(self.selected_layer)
-
-        self.props_ui_store.set_color_by(self.selected_layer, color_by)
-
-        color_labels_layer_by_values(
-            self.selected_layer,
-            self.selected_layer.features,
-            color_by=color_by,
-            alpha_by=alpha_by,
-            colormap=colormap,
+        self.props_ui_store.set_color_by(
+            self.selected_layer, self.color_by_cb.currentText()
         )
+        self._update_layer_colors(self.selected_layer)
 
     def _colormap_changed(self):
         if not isinstance(self.selected_layer, napari.layers.Labels):
             return
 
-        color_by = self.props_ui_store.get_color_by(self.selected_layer)
-        colormap = self.colormap_cb.currentText()
-        alpha_by = self.props_ui_store.get_alpha_by(self.selected_layer)
-
-        self.props_ui_store.set_colormap(self.selected_layer, colormap)
-
-        color_labels_layer_by_values(
-            self.selected_layer,
-            self.selected_layer.features,
-            color_by=color_by,
-            alpha_by=alpha_by,
-            colormap=colormap,
+        self.props_ui_store.set_colormap(
+            self.selected_layer, self.colormap_cb.currentText()
         )
+        self._update_layer_colors(self.selected_layer)
 
     def _alpha_changed(self):
         if not isinstance(self.selected_layer, napari.layers.Labels):
             return
 
-        color_by = self.props_ui_store.get_color_by(self.selected_layer)
-        colormap = self.props_ui_store.get_colormap(self.selected_layer)
-        alpha_by = self.alpha_by_cb.currentText()
-
-        self.props_ui_store.set_alpha_by(self.selected_layer, alpha_by)
-
-        color_labels_layer_by_values(
-            self.selected_layer,
-            self.selected_layer.features,
-            color_by=color_by,
-            alpha_by=alpha_by,
-            colormap=colormap,
+        self.props_ui_store.set_alpha_by(
+            self.selected_layer, self.alpha_by_cb.currentText()
         )
+        self._update_layer_colors(self.selected_layer)
+
+    def _update_layer_colors(self, layer: napari.layers.Labels) -> None:
+        """Color the layer by the selected feature, or restore its previous colormap if no feature is selected."""
+        props = self.props_ui_store.ensure_registered(layer)
+        owns_colormap = self.props_ui_store.owns_colormap(layer)
+
+        if props["color_by"] == "":
+            if owns_colormap:
+                layer.colormap = props["previous_colormap"]
+            return
+
+        colormap_before = layer.colormap
+        color_labels_layer_by_values(
+            layer,
+            layer.features,
+            color_by=props["color_by"],
+            alpha_by=props["alpha_by"],
+            colormap=props["colormap"],
+        )
+        if layer.colormap is colormap_before:
+            return  # There was nothing to color
+
+        if not owns_colormap:
+            props["previous_colormap"] = colormap_before
+        props["applied_colormap"] = layer.colormap

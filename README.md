@@ -4,7 +4,7 @@
 
 This plugin is similar to Napari's built-in [features table widget](https://napari.org/0.6.3/gallery/features_table_widget.html), but optimized for usage with **2D and 3D `Labels` layers**. It offers extra options to:
 
-- Sort table values.
+- Sort table values by clicking on a column header.
 - Hide or show table columns.
 - Colorize `Labels` based on feature values, with different color maps.
 - Connect your own callback functions to customize what happens when users click on a table row.
@@ -16,7 +16,7 @@ The content of the table is a graphical view of the `features` attribute of a `L
 
 Open the table from `Plugins > Features Table` in Napari.
 
-The table displays features from the **currently selected layer** in the layers list. It will automatically update when the layer selection changes. If multiple layers are selected, only features from the first selected layer will be displayed.
+The table displays features from the **currently selected layer** in the layers list. It will automatically update when the layer selection changes. If another type of layer or several layers are selected, the table is replaced by a message asking to select a `Labels` layer.
 
 ## Connecting featurizer functions
 

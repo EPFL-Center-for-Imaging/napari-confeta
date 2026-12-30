@@ -32,13 +32,13 @@ def test_colormap_spans_the_value_range(layer, features):
     np.testing.assert_allclose(layer.get_color(3), viridis(1.0), atol=1e-6)
 
 
-def test_alpha_is_rescaled_between_0_and_1(layer, features):
+def test_opacity_increases_with_the_value_and_keeps_all_labels_visible(layer, features):
     color_labels_layer_by_values(
         layer, features, color_by="area", alpha_by="area", colormap="viridis"
     )
 
     alphas = [layer.get_color(label)[3] for label in (1, 2, 3)]
-    np.testing.assert_allclose(alphas, [0, 0.5, 1])
+    np.testing.assert_allclose(alphas, [0.15, 0.575, 1])
 
 
 def test_nan_values_are_transparent(layer, features):

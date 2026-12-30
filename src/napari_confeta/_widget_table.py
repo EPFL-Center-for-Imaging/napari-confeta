@@ -9,7 +9,6 @@ from napari_toolkit.containers.collapsible_groupbox import QCollapsibleGroupBox
 from qtpy.QtCore import Qt
 from qtpy.QtWidgets import (
     QCheckBox,
-    QComboBox,
     QFileDialog,
     QGridLayout,
     QLabel,
@@ -23,7 +22,7 @@ from qtpy.QtWidgets import (
 from napari_confeta._context import SelectionContext
 from napari_confeta._events import default_table_click_event
 from napari_confeta._featurizer import FeaturizerWidget
-from napari_confeta._utils import sanitize_layer_features
+from napari_confeta._utils import layer_status_text, sanitize_layer_features
 
 
 class TableUIStore:
@@ -41,8 +40,8 @@ class TableUIStore:
     def register_new_layer(self, layer: napari.layers.Layer) -> Dict:
         default_props = {
             "props_ui": {},
-            "sort_by": "",
-            "ascending": False,
+            "sort_by": "label",
+            "ascending": True,
         }
         self.state[layer] = default_props
         return default_props
@@ -85,21 +84,11 @@ class TableUIStore:
         else:
             return features_df
 
-    def get_ascending(self, layer: napari.layers.Layer) -> Optional[bool]:
+    def sort_by_column(self, layer: napari.layers.Layer, column: str) -> None:
+        """Sort by a column (ascending), or reverse the order if the layer is already sorted by it."""
         props = self.ensure_registered(layer)
-        return props.get("ascending")
-
-    def set_ascending(self, layer: napari.layers.Layer, ascending: bool):
-        self.ensure_registered(layer)
-        self.state[layer]["ascending"] = ascending
-
-    def get_sort_by(self, layer: napari.layers.Layer) -> Optional[str]:
-        props = self.ensure_registered(layer)
-        return props.get("sort_by")
-
-    def set_sort_by(self, layer: napari.layers.Layer, sort_by: str):
-        self.ensure_registered(layer)
-        self.state[layer]["sort_by"] = sort_by
+        props["ascending"] = props["sort_by"] != column or not props["ascending"]
+        props["sort_by"] = column
 
     def get_prop_ui(self, layer: napari.layers.Layer, prop: str) -> Optional[QCheckBox]:
         props = self.ensure_registered(layer)
@@ -110,14 +99,6 @@ class TableUIStore:
     ):
         self.ensure_registered(layer)
         self.state[layer]["props_ui"][prop] = prop_checkbox
-
-    def get_sort_by_col_idx(self, layer: napari.layers.Layer) -> Optional[int]:
-        features_df = sanitize_layer_features(layer)
-        sort_by = self.get_sort_by(layer)
-        if sort_by in features_df.columns:
-            for col_idx, col in enumerate(features_df.columns):
-                if col == sort_by:
-                    return col_idx
 
 
 def _reset_table(table: QTableWidget) -> QTableWidget:
@@ -169,34 +150,30 @@ class ConfigurableFeaturesTableWidget(QWidget):
         self.setLayout(QGridLayout())
         self.layout().setAlignment(Qt.AlignmentFlag.AlignTop)
 
-        # Sort table
-        self.layout().addWidget(QLabel("Sort by", self), 1, 0)  # type: ignore
-        self.sort_by_cb = QComboBox()
-        self.layout().addWidget(self.sort_by_cb, 1, 1)  # type: ignore
-        self.sort_by_cb.currentTextChanged.connect(self._sort_changed)
-        self.layout().addWidget(QLabel("Ascending", self), 1, 2)  # type: ignore
-        self.sort_ascending = QCheckBox()
-        self.sort_ascending.setChecked(False)
-        self.sort_ascending.toggled.connect(self._ascending_changed)
-        self.layout().addWidget(self.sort_ascending, 1, 3)  # type: ignore
+        # Displayed layer, or message if there is none
+        self.status_label = QLabel()
+        self.status_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.status_label.setWordWrap(True)
+        self.layout().addWidget(self.status_label, 0, 0)  # type: ignore
 
         # Show properties
         self.show_props_gb = QCollapsibleGroupBox("Show properties")  # type: ignore
         self.show_props_gb.setChecked(False)
         self.sp_layout = QGridLayout(self.show_props_gb)
-        self.layout().addWidget(self.show_props_gb, 2, 0, 1, 4)  # type: ignore
+        self.layout().addWidget(self.show_props_gb, 1, 0)  # type: ignore
 
         # Table
         self.table = _reset_table(QTableWidget())
         self.table.clicked.connect(self._table_clicked)
+        self.table.horizontalHeader().sectionClicked.connect(self._header_clicked)
         # TODO: Make the table expansible
         self.table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self.layout().addWidget(self.table, 3, 0, 1, 4)  # type: ignore
+        self.layout().addWidget(self.table, 2, 0)  # type: ignore
 
         # Save as CSV button
-        save_button = QPushButton("Save as CSV")
-        save_button.clicked.connect(self._save_csv)
-        self.layout().addWidget(save_button, 4, 0, 1, 4)  # type: ignore
+        self.save_button = QPushButton("Save as CSV")
+        self.save_button.clicked.connect(self._save_csv)
+        self.layout().addWidget(self.save_button, 3, 0)  # type: ignore
 
         # Layer events
         self.viewer.layers.selection.events.changed.connect(
@@ -234,14 +211,19 @@ class ConfigurableFeaturesTableWidget(QWidget):
             self.selected_layer.events.selected_label.disconnect(
                 self._selected_label_changed
             )
+            self.selected_layer.events.name.disconnect(self._name_changed)
 
         if isinstance(layer, napari.layers.Labels):
             layer.events.features.connect(self._features_changed)
             layer.events.selected_label.connect(self._selected_label_changed)
+            layer.events.name.connect(self._name_changed)
 
         self.selected_layer = layer
 
         self.update_ui(layer)
+
+    def _name_changed(self, event):
+        self.status_label.setText(layer_status_text(self.selected_layer))
 
     def _selected_label_changed(self, event):
         layer = event.sources[0]
@@ -255,17 +237,19 @@ class ConfigurableFeaturesTableWidget(QWidget):
             return
         self.update_ui(layer)
 
-    ### UPDATE UI => Fills values for all display parameter comboboxes, etc. + redraws the table ###
+    ### UPDATE UI => Fills values for all display parameters + redraws the table ###
 
     def update_ui(self, layer: Optional[napari.layers.Layer]) -> None:
-        if layer is None:
+        is_labels = isinstance(layer, napari.layers.Labels)
+
+        self.status_label.setText(layer_status_text(layer))
+        for control in (self.show_props_gb, self.save_button):
+            control.setEnabled(is_labels)
+
+        if not is_labels:
+            self._clear_visible_props_layout()
+            self.table.setVisible(False)
             return
-
-        # Update sort dropdown
-        self._update_sort_cb(layer)
-
-        # Update ascending state
-        self._update_ascending_checkbox(layer)
 
         # Update visible properties
         self._update_visible_props_layout(layer)
@@ -275,34 +259,16 @@ class ConfigurableFeaturesTableWidget(QWidget):
 
     ### Events triggered by "update UI" ###
 
-    def _update_sort_cb(self, layer: napari.layers.Layer):
-        col_idx = self.props_ui_store.get_sort_by_col_idx(layer)
-
-        self.sort_by_cb.clear()
-
-        df_features = sanitize_layer_features(layer)
-
-        if len(df_features.columns) > 0:
-            self.sort_by_cb.addItems(df_features.columns)
-
-        if col_idx is not None:
-            self.sort_by_cb.setCurrentIndex(col_idx)
-
-    def _update_ascending_checkbox(self, layer: napari.layers.Layer):
-        ascending = self.props_ui_store.get_ascending(layer)
-        # Reflect the layer's state (block signals so this doesn't write back to the store)
-        self.sort_ascending.blockSignals(True)
-        self.sort_ascending.setChecked(bool(ascending))
-        self.sort_ascending.blockSignals(False)
-
-    def _update_visible_props_layout(self, layer: napari.layers.Layer):
-        # Clear the existing props layout
+    def _clear_visible_props_layout(self):
         for i in reversed(range(self.sp_layout.count())):
             ui_item = self.sp_layout.itemAt(i)
             if ui_item is not None:
                 ui_item_widget = ui_item.widget()
                 if ui_item_widget is not None:
                     ui_item_widget.setParent(None)
+
+    def _update_visible_props_layout(self, layer: napari.layers.Layer):
+        self._clear_visible_props_layout()
 
         df_features = sanitize_layer_features(layer)
 
@@ -339,6 +305,8 @@ class ConfigurableFeaturesTableWidget(QWidget):
         for icol, col in enumerate(df_filtered.columns):
             self.table.setHorizontalHeaderItem(icol, QTableWidgetItem(col))
 
+        self._update_sort_arrow(layer, list(df_filtered.columns))
+
         # Fill the Qtable with dataframe values
         for i, col in enumerate(df_filtered.columns):
             vals = df_filtered[col].values
@@ -354,7 +322,20 @@ class ConfigurableFeaturesTableWidget(QWidget):
                         if val == selected_label:
                             self.table.selectRow(k)
 
-    ### Callbacks that trigger update table layout (sort changes, ascending changes, etc.) ###
+    def _update_sort_arrow(self, layer: napari.layers.Layer, columns: List[str]):
+        props = self.props_ui_store.ensure_registered(layer)
+        header = self.table.horizontalHeader()
+        is_shown = props["sort_by"] in columns  # The column may be hidden
+        header.setSortIndicatorShown(is_shown)
+        if is_shown:
+            order = (
+                Qt.SortOrder.AscendingOrder
+                if props["ascending"]
+                else Qt.SortOrder.DescendingOrder
+            )
+            header.setSortIndicator(columns.index(props["sort_by"]), order)
+
+    ### Callbacks that trigger update table layout (sort changes, etc.) ###
 
     def _prop_checkbox_toggled(self):
         if not isinstance(self.selected_layer, napari.layers.Labels):
@@ -362,24 +343,15 @@ class ConfigurableFeaturesTableWidget(QWidget):
 
         self._update_table_layout(self.selected_layer)
 
-    def _sort_changed(self):
+    def _header_clicked(self, col_idx: int):
         if not isinstance(self.selected_layer, napari.layers.Labels):
             return
 
-        sort_by = self.sort_by_cb.currentText()
-        if sort_by == "":
-            return
-
-        self.props_ui_store.set_sort_by(self.selected_layer, sort_by)
+        column = self.table.horizontalHeaderItem(col_idx).text()
+        self.props_ui_store.sort_by_column(self.selected_layer, column)
+        self.table.clearSelection()  # Clicking on a header selects the column
         self._update_table_layout(self.selected_layer)
-
-    def _ascending_changed(self):
-        if not isinstance(self.selected_layer, napari.layers.Labels):
-            return
-
-        ascending = self.sort_ascending.isChecked()
-        self.props_ui_store.set_ascending(self.selected_layer, ascending)
-        self._update_table_layout(self.selected_layer)
+        self.table.scrollToTop()
 
     ### Callback on table click (configurable) ###
 
